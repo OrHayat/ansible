@@ -190,6 +190,23 @@ EOF
     fi
 }
 
+switch_eus()
+{
+    if [ -e /etc/dnf/vars/releasever ]; then
+        return
+    fi
+
+    if ! command -v rhui-eus-switch > /dev/null; then
+        return
+    fi
+
+    . /etc/os-release
+    minor="${VERSION_ID#*.}"
+    if [ "$(( minor % 2 ))" -eq 0 ]; then
+        rhui-eus-switch "$VERSION_ID"
+    fi
+}
+
 bootstrap_remote_alpine()
 {
     py_pkg_prefix="py3"
@@ -388,11 +405,7 @@ bootstrap_remote_rhel_9()
 {
     optimize_dnf
 
-    if [ "${python_version}" = "3.9" ]; then
-        py_pkg_prefix="python3"
-    else
-        py_pkg_prefix="python${python_version}"
-    fi
+    py_pkg_prefix="python${python_version}"
 
     packages="
         gcc
@@ -428,6 +441,8 @@ bootstrap_remote_rhel_9()
 bootstrap_remote_rhel_10()
 {
     optimize_dnf
+
+    switch_eus
 
     if [ "${python_version}" = "3.12" ]; then
         py_pkg_prefix="python3"

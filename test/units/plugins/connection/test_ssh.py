@@ -67,8 +67,19 @@ class TestConnectionBaseClass(unittest.TestCase):
         conn.get_option = MagicMock()
         conn.get_option.return_value = True
 
+        # without in_data a tty is requested and nothing is piped to the remote command
         res, stdout, stderr = conn.exec_command('ssh')
+
+        self.assertEqual((res, stdout, stderr), (0, 'stdout', 'stderr'))
+        self.assertIn('-tt', conn._build_command.call_args[0])
+        conn._run.assert_called_with('ssh something something', None, sudoable=True)
+
+        # with in_data no tty is requested and the data is piped to the remote command
         res, stdout, stderr = conn.exec_command('ssh', 'this is some data')
+
+        self.assertEqual((res, stdout, stderr), (0, 'stdout', 'stderr'))
+        self.assertNotIn('-tt', conn._build_command.call_args[0])
+        conn._run.assert_called_with('ssh something something', 'this is some data', sudoable=True)
 
     def test_plugins_connection_ssh__examine_output(self):
         pc = PlayContext()
@@ -298,6 +309,50 @@ class TestConnectionBaseClass(unittest.TestCase):
         # Test that rc=256 raises an error
         conn._bare_run.return_value = (256, 'stdout', 'some errors')
         self.assertRaises(AnsibleError, conn.fetch_file, '/path/to/bad/file', '/remote/path/to/file')
+
+
+# expected values match what `ssh -G` resolves for the same arguments
+@pytest.mark.parametrize('options, expected', (
+    ({'ssh_args': ''}, False),
+    ({'ssh_args': '-tt'}, True),
+    ({'ssh_args': '-T'}, False),
+    # RequestTTY values
+    ({'ssh_args': '-o RequestTTY=yes'}, True),
+    ({'ssh_args': '-o RequestTTY=true'}, True),
+    ({'ssh_args': '-o RequestTTY=force'}, True),
+    ({'ssh_args': '-o RequestTTY=no'}, False),
+    ({'ssh_args': '-o "RequestTTY yes"'}, True),
+    # missing or unsupported values are left for ssh to reject
+    ({'ssh_args': '-o RequestTTY'}, False),
+    ({'ssh_args': '-o RequestTTY=bogus'}, False),
+    # the first RequestTTY wins
+    ({'ssh_args': '-o RequestTTY=no -o RequestTTY=force'}, False),
+    ({'ssh_args': '-o RequestTTY=force -o RequestTTY=no'}, True),
+    # the last of -t/-T wins, and they override RequestTTY
+    ({'ssh_args': '-t -T'}, False),
+    ({'ssh_args': '-T -t'}, True),
+    ({'ssh_args': '-o RequestTTY=force -T'}, False),
+    ({'ssh_args': '-t -o RequestTTY=no'}, True),
+    # the other option sources
+    ({'ssh_common_args': '-o RequestTTY=yes'}, True),
+    ({'ssh_extra_args': '-o RequestTTY=yes'}, True),
+))
+def test_is_tty_requested(options, expected):
+    conn = connection_loader.get('ssh', PlayContext())
+    conn.get_option = MagicMock(side_effect=lambda opt: options.get(opt, ''))
+
+    assert conn._is_tty_requested() is expected
+
+
+@pytest.mark.parametrize('ssh_args, expected', (
+    ('', True),
+    ('-tt', False),
+))
+def test_is_pipelining_enabled_tty(ssh_args, expected):
+    conn = connection_loader.get('ssh', PlayContext())
+    conn.set_options(direct={'ssh_args': ssh_args, 'pipelining': True})
+
+    assert conn.is_pipelining_enabled() is expected
 
 
 class MockSelector(object):
